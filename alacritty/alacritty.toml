@@ -1,4 +1,4 @@
-[shell]
+[terminal.shell]
 program = "/usr/bin/fish"
 
 [colors.bright]
@@ -48,3 +48,14 @@ style = "Bold Italic"
 family = "JetBrainsMono+NerdFont"
 style = "Italic"
 
+[[keyboard.bindings]]
+chars = "\u001B[13;2u"
+key = "Return"
+mods = "Shift"
+
+[[keyboard.bindings]]
+chars = "\u001B[13;5u"
+key = "Return"
+mods = "Control"
+
+[terminal]

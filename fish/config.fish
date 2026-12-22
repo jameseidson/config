@@ -16,6 +16,11 @@ function bash-source
 end
 
 fish_default_key_bindings
+
+if test -f ~/config/.secrets.fish
+    source ~/config/.secrets.fish
+end
+
 # fish_vi_key_bindings
 #
 # function fish_user_key_bindings

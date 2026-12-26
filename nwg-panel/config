@@ -5,7 +5,7 @@
     "layer": "bottom",
     "position": "top",
     "controls": "right",
-    "width": "auto",
+    "width": 100,
     "height": 25,
     "homogeneous": true,
     "margin-top": 0,
@@ -29,7 +29,6 @@
     ],
     "controls-settings": {
       "components": [
-        "brightness",
         "volume",
         "per-app-volume"
       ],
@@ -73,7 +72,7 @@
         ]
       },
       "show-brightness": false,
-      "show-volume": true,
+      "show-volume": false,
       "show-battery": false,
       "output-switcher": true,
       "per-app-volume": false,
@@ -207,7 +206,7 @@
     "run-if-output-exist": [],
     "run-if-output-absent": [],
     "monitor": "",
-    "width-as-percentage": false,
+    "width-as-percentage": true,
     "start-hidden": false,
     "hyprland-submap": {},
     "keyboard-layout": {},
@@ -295,7 +294,7 @@
     "layer": "bottom",
     "position": "bottom",
     "controls": "off",
-    "width": "auto",
+    "width": 100,
     "height": 25,
     "margin-top": 0,
     "margin-bottom": 0,
@@ -430,7 +429,7 @@
     "run-if-output-absent": [],
     "monitor": "",
     "menu-start": "off",
-    "width-as-percentage": false,
+    "width-as-percentage": true,
     "homogeneous": true,
     "exclusive-zone": true,
     "sigrt": 64,

@@ -18,6 +18,10 @@ button {
   padding-right: 4px;
 }
 
+#sway-workspaces-item {
+  font-weight: bold;
+}
+
 /***** MODIFY TO YOUR TASTE *****/
 
 /* Sample button in sample config w/ no background nor border */

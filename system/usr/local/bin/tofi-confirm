@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+prompt="${1:-Are you sure?}"
+shift || true
+
+choice="$(printf 'Yes\nNo\n' | tofi --prompt-text "${prompt} " --width 12% --height 8%)" || exit 1
+
+if [[ "$choice" == "Yes" ]]; then
+  if (($# > 0)); then
+    exec "$@"
+  fi
+  exit 0
+fi
+
+exit 1

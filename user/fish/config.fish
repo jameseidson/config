@@ -14,4 +14,10 @@ function bash-source
     exec bash -c "source $argv; exec fish"
 end
 
-alias ex='detach luciole'
+function new
+    detach foot -D "$PWD"
+end
+
+function ex
+    detach luciole "$PWD"
+end

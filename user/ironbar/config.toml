@@ -1,0 +1,213 @@
+position = "top"
+height = 28
+popup_autohide = true
+
+[[start]]
+type = "launcher"
+show_names = false
+show_icons = true
+icon_size = 18
+
+[[center]]
+type = "workspaces"
+
+[[end]]
+type = "custom"
+name = "cpu"
+class = "sysmon"
+
+[[end.bar]]
+type = "button"
+class = "sysmon-btn"
+on_click = "popup:toggle"
+
+  [[end.bar.widgets]]
+  type = "cairo"
+  path = "/home/james/.config/ironbar/widgets/cpu_bar.lua"
+  frequency = 1000
+  width = 104
+  height = 28
+
+[[end.popup]]
+type = "cairo"
+path = "/home/james/.config/ironbar/widgets/cpu_popup.lua"
+frequency = 1000
+width = 460
+height = 340
+
+[[end]]
+type = "custom"
+name = "memory"
+class = "sysmon"
+
+[[end.bar]]
+type = "button"
+class = "sysmon-btn"
+on_click = "popup:toggle"
+
+  [[end.bar.widgets]]
+  type = "cairo"
+  path = "/home/james/.config/ironbar/widgets/mem_bar.lua"
+  frequency = 1000
+  width = 104
+  height = 28
+
+[[end.popup]]
+type = "cairo"
+path = "/home/james/.config/ironbar/widgets/mem_popup.lua"
+frequency = 1000
+width = 460
+height = 338
+
+[[end]]
+type = "custom"
+name = "disk"
+class = "sysmon"
+
+[[end.bar]]
+type = "button"
+class = "disk-btn"
+on_click = "popup:toggle"
+
+  [[end.bar.widgets]]
+  type = "box"
+  orientation = "horizontal"
+
+    [[end.bar.widgets.widgets]]
+    type = "image"
+    class = "disk-icon"
+    src = "icon:drive-harddisk"
+    size = 14
+
+    [[end.bar.widgets.widgets]]
+    type = "label"
+    class = "disk-pct"
+    label = "{{30000:df -P / | awk 'NR==2{print $5}'}}"
+
+[[end.popup]]
+type = "cairo"
+path = "/home/james/.config/ironbar/widgets/disk_popup.lua"
+frequency = 5000
+width = 360
+height = 218
+
+[[end]]
+type = "volume"
+format = "{icon} {percentage}%"
+mute_format = "{icon} {percentage}%"
+max_volume = 100
+popup_orientation = "vertical"
+sink_slider_orientation = "horizontal"
+source_slider_orientation = "horizontal"
+truncate = "end"
+truncate_popup = "end"
+
+[end.icons]
+volume = "󰕾"
+muted = "󰝟"
+
+[end.profiles.medium]
+when = 66
+[end.profiles.medium.icons]
+volume = "󰖀"
+
+[end.profiles.low]
+when = 33
+[end.profiles.low.icons]
+volume = "󰕿"
+
+[[end]]
+type = "music"
+player_type = "mpris"
+format = "{title}"
+icon_size = 16
+cover_image_size = 96
+truncate = "end"
+truncate_popup_title = "end"
+truncate_popup_artist = "end"
+truncate_popup_album = "end"
+
+[end.icons]
+play = "icon:media-playback-start"
+pause = "icon:media-playback-pause"
+prev = "icon:media-skip-backward"
+next = "icon:media-skip-forward"
+volume = "icon:audio-volume-high"
+track = "icon:audio-x-generic"
+album = "icon:media-optical"
+artist = "icon:avatar-default"
+
+[[end]]
+type = "custom"
+name = "weather"
+class = "weather"
+
+[[end.bar]]
+type = "button"
+class = "weather-btn"
+on_click = "popup:toggle"
+
+  [[end.bar.widgets]]
+  type = "box"
+  orientation = "horizontal"
+
+    [[end.bar.widgets.widgets]]
+    type = "image"
+    class = "weather-icon"
+    src = "{{600000:/home/james/.config/ironbar/scripts/weather.py --bar-icon}}"
+    size = 14
+
+    [[end.bar.widgets.widgets]]
+    type = "label"
+    class = "weather-temp"
+    label = "{{600000:/home/james/.config/ironbar/scripts/weather.py --bar-temp}}"
+
+[[end.popup]]
+type = "cairo"
+path = "/home/james/.config/ironbar/widgets/weather_popup.lua"
+frequency = 10000
+width = 500
+height = 516
+
+[[end]]
+type = "custom"
+name = "clock"
+class = "clock"
+
+[[end.bar]]
+type = "button"
+class = "clock-btn"
+label = "{{5000:date '+%m/%d/%y %-I:%M%P'}}"
+on_click = "!/home/james/.config/ironbar/scripts/calendar.py"
+
+[[end]]
+type = "custom"
+name = "screenshot"
+class = "screenshot"
+
+[[end.bar]]
+type = "button"
+class = "screenshot-btn"
+on_click = "!swaymsg exec '/home/james/.config/ironbar/scripts/screenshot.sh'"
+
+  [[end.bar.widgets]]
+  type = "image"
+  class = "screenshot-icon"
+  src = "icon:camera-photo"
+  size = 14
+
+[[end]]
+type = "custom"
+name = "power"
+class = "power"
+
+[[end.bar]]
+type = "button"
+class = "power-btn"
+on_click = "!swaynag -t warning -m 'Log out and put the monitor to sleep?' -B 'Yes, log out and sleep' '/usr/local/bin/sleepnow'"
+
+  [[end.bar.widgets]]
+  type = "image"
+  class = "power-icon"
+  src = "icon:system-shutdown"
+  size = 14

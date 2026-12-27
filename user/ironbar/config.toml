@@ -1,12 +1,38 @@
+name = "main"
 position = "top"
 height = 28
 popup_autohide = true
+
+[[start]]
+type = "custom"
+name = "menu"
+class = "menu"
+
+[[start.bar]]
+type = "button"
+class = "menu-btn"
+on_click = "!sh -c 'kill -USR1 \"$(cat ${XDG_CACHE_HOME:-$HOME/.cache}/ironbar/app_menu.pid 2>/dev/null)\" 2>/dev/null || swaymsg exec -- /home/james/.config/ironbar/scripts/app_menu.py'"
+
+  [[start.bar.widgets]]
+  type = "image"
+  class = "menu-icon"
+  src = "icon:start-here-archlinux"
+  size = 20
 
 [[start]]
 type = "launcher"
 show_names = false
 show_icons = true
 icon_size = 18
+
+[[start]]
+type = "focused"
+show_icon = false
+show_title = true
+truncate = { mode = "end", max_length = 45 }
+
+[[start]]
+type = "bindmode"
 
 [[center]]
 type = "workspaces"
@@ -15,6 +41,7 @@ type = "workspaces"
 type = "custom"
 name = "cpu"
 class = "sysmon"
+on_click_right = "swaymsg exec -- footclient btop"
 
 [[end.bar]]
 type = "button"
@@ -39,6 +66,7 @@ height = 340
 type = "custom"
 name = "memory"
 class = "sysmon"
+on_click_right = "swaymsg exec -- footclient btop"
 
 [[end.bar]]
 type = "button"
@@ -63,10 +91,11 @@ height = 338
 type = "custom"
 name = "disk"
 class = "sysmon"
+on_click_right = "swaymsg exec -- footclient btop"
 
 [[end.bar]]
 type = "button"
-class = "disk-btn"
+class = "bar-btn disk-btn"
 on_click = "popup:toggle"
 
   [[end.bar.widgets]]
@@ -90,6 +119,32 @@ path = "/home/james/.config/ironbar/widgets/disk_popup.lua"
 frequency = 5000
 width = 360
 height = 218
+
+[[end]]
+type = "custom"
+name = "updates"
+class = "updates"
+on_click_right = "/home/james/.config/ironbar/scripts/updates.py --upgrade"
+
+[[end.bar]]
+type = "button"
+class = "bar-btn updates-btn"
+on_click = "!swaymsg exec '/home/james/.config/ironbar/scripts/updates.py --menu'"
+
+  [[end.bar.widgets]]
+  type = "box"
+  orientation = "horizontal"
+
+    [[end.bar.widgets.widgets]]
+    type = "image"
+    class = "updates-icon"
+    src = "icon:software-update-available"
+    size = 14
+
+    [[end.bar.widgets.widgets]]
+    type = "label"
+    class = "updates-count"
+    label = "{{60000:/home/james/.config/ironbar/scripts/updates.py --bar-count}}"
 
 [[end]]
 type = "volume"
@@ -144,7 +199,7 @@ class = "weather"
 
 [[end.bar]]
 type = "button"
-class = "weather-btn"
+class = "bar-btn weather-btn"
 on_click = "popup:toggle"
 
   [[end.bar.widgets]]
@@ -176,7 +231,7 @@ class = "clock"
 
 [[end.bar]]
 type = "button"
-class = "clock-btn"
+class = "bar-btn clock-btn"
 label = "{{5000:date '+%m/%d/%y %-I:%M%P'}}"
 on_click = "!/home/james/.config/ironbar/scripts/calendar.py"
 
@@ -187,7 +242,7 @@ class = "screenshot"
 
 [[end.bar]]
 type = "button"
-class = "screenshot-btn"
+class = "bar-btn screenshot-btn"
 on_click = "!swaymsg exec '/home/james/.config/ironbar/scripts/screenshot.sh'"
 
   [[end.bar.widgets]]
@@ -203,7 +258,7 @@ class = "power"
 
 [[end.bar]]
 type = "button"
-class = "power-btn"
+class = "bar-btn power-btn"
 on_click = "!swaynag -t warning -m 'Log out and put the monitor to sleep?' -B 'Yes, log out and sleep' '/usr/local/bin/sleepnow'"
 
   [[end.bar.widgets]]

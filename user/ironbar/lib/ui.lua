@@ -1,4 +1,5 @@
 local lgi = require("lgi")
+local Json = lgi.Json
 local Pango = lgi.Pango
 local PangoCairo = lgi.PangoCairo
 local Rsvg = lgi.Rsvg
@@ -49,14 +50,49 @@ M.CORE_COLORS = {
   M.C.fg,
 }
 
+function M.core_color(i)
+  return M.CORE_COLORS[((i - 1) % #M.CORE_COLORS) + 1]
+end
+
+local ICON_DIR = "/usr/share/icons/Gruvbox-Plus-Dark/devices/16"
 M.ICONS = {
-  cpu  = "/usr/share/icons/Gruvbox-Plus-Dark/devices/16/cpu.svg",
-  mem  = "/usr/share/icons/Gruvbox-Plus-Dark/devices/16/memory.svg",
-  disk = "/usr/share/icons/Gruvbox-Plus-Dark/devices/16/drive-harddisk.svg",
+  cpu  = ICON_DIR .. "/cpu.svg",
+  mem  = ICON_DIR .. "/memory.svg",
+  disk = ICON_DIR .. "/drive-harddisk.svg",
 }
 
 local font_cache = {}
 local svg_cache = {}
+
+local function json_node_to_lua(node)
+  if not node then return nil end
+  local t = node:get_node_type()
+  if t == "OBJECT" then
+    local obj = {}
+    local o = node:get_object()
+    for _, k in ipairs(o:get_members()) do
+      obj[k] = json_node_to_lua(o:get_member(k))
+    end
+    return obj
+  elseif t == "ARRAY" then
+    local arr = {}
+    local a = node:get_array()
+    for i = 0, a:get_length() - 1 do
+      arr[i + 1] = json_node_to_lua(a:get_element(i))
+    end
+    return arr
+  elseif t == "VALUE" then
+    return node:get_value().value
+  end
+  return nil
+end
+
+function M.decode_json_file(path)
+  local parser = Json.Parser.new()
+  local ok = pcall(parser.load_from_file, parser, path)
+  if not ok then return nil end
+  return json_node_to_lua(parser:get_root())
+end
 
 function M.set_col(cr, c, a)
   cr:set_source_rgba(c[1], c[2], c[3], a or 1.0)
@@ -184,8 +220,7 @@ function M.draw_mini_graph(cr, w, h, icon_path, pct, render_series)
   local pct_str = string.format("%d%%", math.floor((pct or 0) + 0.5))
   local tw = M.draw_text(cr, pct_str, 21, math.floor((h - 14) / 2), "Tamzen 10", M.C.fg, "left")
 
-  -- Reserve at least 21px for 1-2 digit percentages so the graph doesn't jitter
-  local gx = 21 + math.max(tw, 21) + 4
+  local gx = 21 + tw + 3
   local gy = 4
   local gw = math.max(16, (w - 4) - gx)
   local gh = h - 8
@@ -242,5 +277,102 @@ function M.draw_pct_plot(cr, pad, y, cw, card_h, render_series)
   render_series(px + 1, py + 1, pw - 2, ph - 2)
   cr:restore()
 end
+
+-- Auto-hide .popup-launcher dropdown when neither the launcher nor popup is hovered.
+local function setup_launcher_autohide()
+  if _G.__ironbar_launcher_autohide then return end
+  _G.__ironbar_launcher_autohide = true
+
+  pcall(function()
+    local ffi = require("ffi")
+    local bit = require("bit")
+    local GLib = lgi.GLib
+    ffi.cdef([[
+      typedef unsigned long GType;
+      void *gtk_window_get_toplevels(void);
+      unsigned int g_list_model_get_n_items(void *list);
+      void *g_list_model_get_item(void *list, unsigned int position);
+      void g_object_unref(void *obj);
+      void *gtk_widget_get_first_child(void *widget);
+      void *gtk_widget_get_next_sibling(void *widget);
+      int gtk_widget_get_visible(void *widget);
+      int gtk_widget_has_css_class(void *widget, const char *css_class);
+      unsigned int gtk_widget_get_state_flags(void *widget);
+      void gtk_popover_popdown(void *popover);
+      GType gtk_popover_get_type(void);
+      int g_type_check_instance_is_a(void *instance, GType iface_type);
+    ]])
+    local gtk = ffi.load("libgtk-4.so.1")
+    local gobj = ffi.load("libgobject-2.0.so.0")
+    local gio = ffi.load("libgio-2.0.so.0")
+    local popover_type = gtk.gtk_popover_get_type()
+    local STATE_PRELIGHT = 2
+    local unhovered_ticks = {}
+
+    local function find_visible_popover(w)
+      local child = gtk.gtk_widget_get_first_child(w)
+      while child ~= nil do
+        if gobj.g_type_check_instance_is_a(child, popover_type) ~= 0 then
+          if gtk.gtk_widget_get_visible(child) ~= 0 then return child end
+        else
+          local found = find_visible_popover(child)
+          if found ~= nil then return found end
+        end
+        child = gtk.gtk_widget_get_next_sibling(child)
+      end
+      return nil
+    end
+
+    local function find_by_class(w, cls)
+      if gtk.gtk_widget_has_css_class(w, cls) ~= 0 then return w end
+      local child = gtk.gtk_widget_get_first_child(w)
+      while child ~= nil do
+        local found = find_by_class(child, cls)
+        if found ~= nil then return found end
+        child = gtk.gtk_widget_get_next_sibling(child)
+      end
+      return nil
+    end
+
+    local function is_hovered(w)
+      return w ~= nil and bit.band(gtk.gtk_widget_get_state_flags(w), STATE_PRELIGHT) ~= 0
+    end
+
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, function()
+      local list = gtk.gtk_window_get_toplevels()
+      if list == nil then return true end
+      local active_keys = {}
+      for i = 0, gio.g_list_model_get_n_items(list) - 1 do
+        local win = gio.g_list_model_get_item(list, i)
+        if win ~= nil then
+          local key = tostring(win)
+          active_keys[key] = true
+          local pop = find_visible_popover(win)
+          if pop ~= nil and find_by_class(pop, "popup-launcher") ~= nil then
+            local launcher = find_by_class(win, "launcher")
+            if is_hovered(pop) or is_hovered(launcher) then
+              unhovered_ticks[key] = 0
+            else
+              unhovered_ticks[key] = (unhovered_ticks[key] or 0) + 1
+              if unhovered_ticks[key] >= 2 then
+                gtk.gtk_popover_popdown(pop)
+                unhovered_ticks[key] = 0
+              end
+            end
+          else
+            unhovered_ticks[key] = nil
+          end
+          gobj.g_object_unref(win)
+        end
+      end
+      for k in pairs(unhovered_ticks) do
+        if not active_keys[k] then unhovered_ticks[k] = nil end
+      end
+      return true
+    end)
+  end)
+end
+
+setup_launcher_autohide()
 
 return M

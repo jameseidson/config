@@ -1,7 +1,5 @@
-local cfg = (os.getenv("HOME") or "") .. "/.config/ironbar/lib/?.lua"
-if not package.path:find(cfg, 1, true) then
-  package.path = cfg .. ";" .. package.path
-end
+local cfg = (os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")) .. "/ironbar/lib/?.lua"
+if not package.path:find(cfg, 1, true) then package.path = cfg .. ";" .. package.path end
 
 local lgi = require("lgi")
 local cairo = lgi.cairo
@@ -10,114 +8,8 @@ local Gio = lgi.Gio
 local UI = require("ui")
 local C = UI.C
 
--- Minimal JSON decoder for LuaJIT (no external rock dependencies)
-local json = {}
-do
-  local function skip_ws(s, i)
-    local _, j = s:find("^[ \t\r\n]*", i)
-    return (j or i - 1) + 1
-  end
-
-  local parse_val
-
-  local function parse_str(s, i)
-    i = i + 1
-    local out = {}
-    while i <= #s do
-      local c = s:sub(i, i)
-      if c == '"' then
-        return table.concat(out), i + 1
-      elseif c == "\\" then
-        local n = s:sub(i + 1, i + 1)
-        if n == '"' or n == "\\" or n == "/" then
-          out[#out + 1] = n; i = i + 2
-        elseif n == "n" then out[#out + 1] = "\n"; i = i + 2
-        elseif n == "r" then out[#out + 1] = "\r"; i = i + 2
-        elseif n == "t" then out[#out + 1] = "\t"; i = i + 2
-        elseif n == "u" then
-          local cp = tonumber(s:sub(i + 2, i + 5), 16) or 0x3f
-          if cp < 0x80 then
-            out[#out + 1] = string.char(cp)
-          elseif cp < 0x800 then
-            out[#out + 1] = string.char(0xc0 + math.floor(cp / 64), 0x80 + (cp % 64))
-          else
-            out[#out + 1] = string.char(
-              0xe0 + math.floor(cp / 4096),
-              0x80 + (math.floor(cp / 64) % 64),
-              0x80 + (cp % 64)
-            )
-          end
-          i = i + 6
-        else
-          out[#out + 1] = n; i = i + 2
-        end
-      else
-        out[#out + 1] = c; i = i + 1
-      end
-    end
-    return table.concat(out), i
-  end
-
-  local function parse_num(s, i)
-    local _, j = s:find("^-?%d+%.?%d*[eE]?[+-]?%d*", i)
-    return tonumber(s:sub(i, j)), j + 1
-  end
-
-  local function parse_arr(s, i)
-    i = skip_ws(s, i + 1)
-    local arr = {}
-    if s:sub(i, i) == "]" then return arr, i + 1 end
-    while i <= #s do
-      local v
-      v, i = parse_val(s, i)
-      arr[#arr + 1] = v
-      i = skip_ws(s, i)
-      if s:sub(i, i) == "]" then return arr, i + 1 end
-      i = skip_ws(s, i + 1)
-    end
-    return arr, i
-  end
-
-  local function parse_obj(s, i)
-    i = skip_ws(s, i + 1)
-    local obj = {}
-    if s:sub(i, i) == "}" then return obj, i + 1 end
-    while i <= #s do
-      local k, v
-      k, i = parse_str(s, i)
-      i = skip_ws(s, i)
-      i = skip_ws(s, i + 1) -- skip ':'
-      v, i = parse_val(s, i)
-      obj[k] = v
-      i = skip_ws(s, i)
-      if s:sub(i, i) == "}" then return obj, i + 1 end
-      i = skip_ws(s, i + 1)
-    end
-    return obj, i
-  end
-
-  parse_val = function(s, i)
-    i = skip_ws(s, i)
-    local c = s:sub(i, i)
-    if c == '"' then return parse_str(s, i)
-    elseif c == "{" then return parse_obj(s, i)
-    elseif c == "[" then return parse_arr(s, i)
-    elseif s:sub(i, i + 3) == "true" then return true, i + 4
-    elseif s:sub(i, i + 4) == "false" then return false, i + 5
-    elseif s:sub(i, i + 3) == "null" then return nil, i + 4
-    else return parse_num(s, i)
-    end
-  end
-
-  function json.decode(s)
-    if not s or #s == 0 then return nil end
-    local ok, res = pcall(parse_val, s, 1)
-    return ok and res or nil
-  end
-end
-
 -- Cache weather.json in memory and only re-parse when its mtime changes
-local cache_path = (os.getenv("XDG_CACHE_HOME") or (os.getenv("HOME") .. "/.cache")) .. "/ironbar/weather.json"
+local cache_path = (os.getenv("XDG_CACHE_HOME") or ((os.getenv("HOME") or "") .. "/.cache")) .. "/ironbar/weather.json"
 local cache_file = Gio.File.new_for_path(cache_path)
 local cached_data = nil
 local cached_mtime = nil
@@ -128,11 +20,7 @@ local function load_data()
   if cached_data and mtime and mtime == cached_mtime then
     return cached_data
   end
-  local f = io.open(cache_path, "r")
-  if not f then return cached_data end
-  local raw = f:read("*a")
-  f:close()
-  local parsed = json.decode(raw)
+  local parsed = UI.decode_json_file(cache_path)
   if parsed then
     cached_data = parsed
     cached_mtime = mtime
@@ -367,7 +255,7 @@ local function draw(cr, w, h)
       UI.draw_text(cr, d.day or "", cx, y4 + 8, "Tamzen Bold 11", C.gray, "center")
 
       UI.draw_svg(cr, d.icon_path, dx + 14, y4 + 28, 28)
-      UI.draw_text(cr, string.format("%d", d.high or 0), dx + card_w - 14, y4 + 26, "Tamzen Bold 14", C.green, "right")
+      UI.draw_text(cr, string.format("%d°", d.high or 0), dx + card_w - 14, y4 + 26, "Tamzen Bold 14", C.green, "right")
       UI.draw_text(cr, string.format("%d°", d.low or 0), dx + card_w - 14, y4 + 46, "Tamzen 10", C.blue, "right")
 
       UI.draw_text(cr, d.condition or "", cx, y4 + 68, "Tamzen 10", C.fg, "center", card_w - 10)

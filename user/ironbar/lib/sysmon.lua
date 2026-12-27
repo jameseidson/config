@@ -126,12 +126,16 @@ function M.sample_mem()
   state.last_mem_us = t
 
   local vals = {}
+  local found = 0
+  local wanted = { MemTotal = true, MemAvailable = true, MemFree = true, SwapTotal = true, SwapFree = true }
   local f = io.open("/proc/meminfo", "r")
   if f then
     for line in f:lines() do
       local k, v = line:match("^([^:]+):%s+(%d+)")
-      if k and v then
+      if k and wanted[k] then
         vals[k] = tonumber(v) * 1024
+        found = found + 1
+        if found >= 5 then break end
       end
     end
     f:close()

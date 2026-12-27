@@ -3,17 +3,15 @@
 
 import argparse
 import datetime
-import fcntl
 import json
 import os
+from pathlib import Path
 import sys
-import tempfile
 import time
 import urllib.request
-from pathlib import Path
 
-CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "ironbar"
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "ironbar"
+from _cache import CACHE_DIR, CONFIG_DIR, atomic_write_json, load_cached_json, read_json
+
 WEATHER_CACHE = CACHE_DIR / "weather.json"
 WEATHER_LOCK = CACHE_DIR / "weather.lock"
 LOCATION_CACHE = CACHE_DIR / "weather_location.json"
@@ -25,62 +23,40 @@ LOCATION_TTL_SECONDS = 86400
 
 # WMO Weather interpretation codes -> (label, day_icon, night_icon, severity)
 WMO_CODES = {
-    0:  ("Clear",           "weather-clear",                 "weather-clear-night",           0),
-    1:  ("Mostly Clear",    "weather-few-clouds",            "weather-few-clouds-night",      0),
-    2:  ("Partly Cloudy",   "weather-few-clouds",            "weather-few-clouds-night",      0),
-    3:  ("Overcast",        "weather-overcast",              "weather-overcast",              0),
-    45: ("Fog",             "weather-fog",                   "weather-fog",                   0),
-    48: ("Rime Fog",        "weather-fog",                   "weather-fog",                   0),
-    51: ("Light Drizzle",   "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
-    53: ("Drizzle",         "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
-    55: ("Heavy Drizzle",   "weather-showers-day",           "weather-showers-night",         1),
-    56: ("Freezing Drizzle","weather-freezing-rain",         "weather-freezing-rain",         2),
-    57: ("Freezing Drizzle","weather-freezing-rain",         "weather-freezing-rain",         2),
-    61: ("Light Rain",      "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
-    63: ("Rain",            "weather-showers-day",           "weather-showers-night",         1),
-    65: ("Heavy Rain",      "weather-showers-day",           "weather-showers-night",         2),
-    66: ("Freezing Rain",   "weather-freezing-rain",         "weather-freezing-rain",         2),
-    67: ("Freezing Rain",   "weather-freezing-rain",         "weather-freezing-rain",         2),
-    71: ("Light Snow",      "weather-snow-scattered-day",    "weather-snow-scattered-night",  1),
-    73: ("Snow",            "weather-snow",                  "weather-snow",                  2),
-    75: ("Heavy Snow",      "weather-snow",                  "weather-snow",                  2),
-    77: ("Snow Grains",     "weather-snow-scattered-day",    "weather-snow-scattered-night",  1),
-    80: ("Light Showers",   "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
-    81: ("Showers",         "weather-showers-day",           "weather-showers-night",         1),
-    82: ("Heavy Showers",   "weather-showers-day",           "weather-showers-night",         2),
-    85: ("Snow Showers",    "weather-snow-scattered-day",    "weather-snow-scattered-night",  1),
-    86: ("Heavy Snow",      "weather-snow",                  "weather-snow",                  2),
-    95: ("Thunderstorm",    "weather-storm-day",             "weather-storm-night",           3),
-    96: ("Thunderstorm",    "weather-storm-day",             "weather-storm-night",           3),
-    99: ("Severe Storm",    "weather-storm-day",             "weather-storm-night",           3),
+    0:  ("Clear",            "weather-clear",                 "weather-clear-night",           0),
+    1:  ("Mostly Clear",     "weather-few-clouds",            "weather-few-clouds-night",      0),
+    2:  ("Partly Cloudy",    "weather-few-clouds",            "weather-few-clouds-night",      0),
+    3:  ("Overcast",         "weather-overcast",              "weather-overcast",              0),
+    45: ("Fog",              "weather-fog",                   "weather-fog",                   0),
+    48: ("Rime Fog",         "weather-fog",                   "weather-fog",                   0),
+    51: ("Light Drizzle",    "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
+    53: ("Drizzle",          "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
+    55: ("Heavy Drizzle",    "weather-showers-day",           "weather-showers-night",         1),
+    56: ("Freezing Drizzle", "weather-freezing-rain",         "weather-freezing-rain",         2),
+    57: ("Freezing Drizzle", "weather-freezing-rain",         "weather-freezing-rain",         2),
+    61: ("Light Rain",       "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
+    63: ("Rain",             "weather-showers-day",           "weather-showers-night",         1),
+    65: ("Heavy Rain",       "weather-showers-day",           "weather-showers-night",         2),
+    66: ("Freezing Rain",    "weather-freezing-rain",         "weather-freezing-rain",         2),
+    67: ("Freezing Rain",    "weather-freezing-rain",         "weather-freezing-rain",         2),
+    71: ("Light Snow",       "weather-snow-scattered-day",    "weather-snow-scattered-night",  1),
+    73: ("Snow",             "weather-snow",                  "weather-snow",                  2),
+    75: ("Heavy Snow",       "weather-snow",                  "weather-snow",                  2),
+    77: ("Snow Grains",      "weather-snow-scattered-day",    "weather-snow-scattered-night",  1),
+    80: ("Light Showers",    "weather-showers-scattered-day", "weather-showers-scattered-night", 1),
+    81: ("Showers",          "weather-showers-day",           "weather-showers-night",         1),
+    82: ("Heavy Showers",    "weather-showers-day",           "weather-showers-night",         2),
+    85: ("Snow Showers",     "weather-snow-scattered-day",    "weather-snow-scattered-night",  1),
+    86: ("Heavy Snow",       "weather-snow",                  "weather-snow",                  2),
+    95: ("Thunderstorm",     "weather-storm-day",             "weather-storm-night",           3),
+    96: ("Thunderstorm",     "weather-storm-day",             "weather-storm-night",           3),
+    99: ("Severe Storm",     "weather-storm-day",             "weather-storm-night",           3),
 }
 
 COMPASS_DIRS = (
     "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
     "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
 )
-
-
-def atomic_write_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
-
-
-def read_json(path: Path) -> dict | None:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
 
 
 def http_get_json(url: str, timeout: float = 8.0) -> dict:
@@ -207,11 +183,11 @@ def build_precip_summary(hourly: list[dict]) -> str:
     code = best["weather_code"]
     if code >= 95:
         kind = "Thunderstorms"
-    elif code in (71, 73, 75, 77, 85, 86):
+    elif 71 <= code <= 77 or code in (85, 86):
         kind = "Snow"
-    elif code in (51, 53, 55, 56, 57):
+    elif 51 <= code <= 57:
         kind = "Drizzle"
-    elif code in (80, 81, 82):
+    elif 80 <= code <= 82:
         kind = "Showers"
     else:
         kind = "Rain"
@@ -298,7 +274,7 @@ def fetch_weather() -> dict:
     cur_wind = round(cur["wind_speed_10m"])
     city = loc.get("city", "Local")
 
-    result = {
+    return {
         "updated_at": int(time.time()),
         "city": city,
         "current": {
@@ -324,24 +300,9 @@ def fetch_weather() -> dict:
         "daily": daily,
     }
 
-    atomic_write_json(WEATHER_CACHE, result)
-    return result
-
 
 def load_weather(force: bool = False) -> dict | None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(WEATHER_LOCK, "w", encoding="utf-8") as lock_f:
-        fcntl.flock(lock_f, fcntl.LOCK_EX)
-        if not force and WEATHER_CACHE.exists():
-            age = time.time() - WEATHER_CACHE.stat().st_mtime
-            if age < CACHE_TTL_SECONDS:
-                cached = read_json(WEATHER_CACHE)
-                if cached:
-                    return cached
-        try:
-            return fetch_weather()
-        except Exception:
-            return read_json(WEATHER_CACHE)
+    return load_cached_json(WEATHER_CACHE, WEATHER_LOCK, CACHE_TTL_SECONDS, fetch_weather, force=force)
 
 
 def main() -> None:
@@ -362,11 +323,10 @@ def main() -> None:
     elif args.bar_icon:
         icon = data["current"]["icon"] if data else "weather-none-available"
         print(f"icon:{icon}")
+    elif data:
+        print(json.dumps(data, indent=2))
     else:
-        if data:
-            print(json.dumps(data, indent=2))
-        else:
-            sys.exit(1)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,5 @@
-local cfg = (os.getenv("HOME") or "") .. "/.config/ironbar/lib/?.lua"
-if not package.path:find(cfg, 1, true) then
-  package.path = cfg .. ";" .. package.path
-end
+local cfg = (os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")) .. "/ironbar/lib/?.lua"
+if not package.path:find(cfg, 1, true) then package.path = cfg .. ";" .. package.path end
 
 local UI = require("ui")
 local S = require("sysmon")
@@ -30,8 +28,7 @@ local function draw(cr, w, h)
   local y2, h2 = y1 + h1 + gap, 170
   UI.draw_pct_plot(cr, pad, y2, cw, h2, function(px, py, pw, ph)
     for i = 1, n_cores do
-      local col = UI.CORE_COLORS[((i - 1) % #UI.CORE_COLORS) + 1]
-      UI.draw_series(cr, st.cpu_hist[i] or {}, S.MAX_HIST, px, py, pw, ph, col, 1.6, 0)
+      UI.draw_series(cr, st.cpu_hist[i] or {}, S.MAX_HIST, px, py, pw, ph, UI.core_color(i), 1.6, 0)
     end
   end)
 
@@ -50,7 +47,7 @@ local function draw(cr, w, h)
       local row_i = math.floor((i - 1) / cols)
       local cx = pad + 12 + col_i * cell_w
       local cy = y3 + 10 + row_i * row_step
-      local col = UI.CORE_COLORS[((i - 1) % #UI.CORE_COLORS) + 1]
+      local col = UI.core_color(i)
       local val = st.cpu_cores[i] or 0
 
       UI.set_col(cr, col)

@@ -1,0 +1,12 @@
+[Unit]
+Description=Idle DPMS sleep daemon for Ly
+After=ly@tty2.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/drm-sleep --config /etc/drm-sleep/config.toml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

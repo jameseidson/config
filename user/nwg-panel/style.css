@@ -24,10 +24,13 @@ button {
 
 /***** MODIFY TO YOUR TASTE *****/
 
-/* Sample button in sample config w/ no background nor border */
-#button-custom {
-  background: rgba (0, 0, 0, 0);
-  border: 0;
+button {
+  min-height 0;
+  min-width: 0;
+  padding: 0 4px;
+  margin: 0;
+  border: none;
+  box-shadow: none;
 }
 
 /* Top panel in sample config uses this name */

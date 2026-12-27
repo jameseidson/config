@@ -1,3 +1,3 @@
 [submodule "nvim"]
-	path = nvim
+	path = user/nvim
 	url = git@github.com:jameseidson/nvim.git

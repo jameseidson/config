@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""
+Systemd daemon for idle DPMS sleep/wake on Ly using Linux DRM ioctls directly.
+
+Usage:
+  drm-sleep [--config /etc/drm-sleep/config.toml]
+
+Signals:
+  SIGUSR1  Wait for DRM master to become free (e.g. after Sway exits) and sleep immediately.
+  SIGTERM  Restore DPMS ON, release DRM master, and exit cleanly.
+  SIGINT   Same as SIGTERM.
+"""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass
+import errno
+import fcntl
+import os
+from pathlib import Path
+import select
+import selectors
+import signal
+import struct
+import sys
+import time
+import tomllib
+from typing import Iterator
+
+DEFAULT_CONFIG_PATH = Path("/etc/drm-sleep/config.toml")
+
+# --- Linux DRM ioctl constants (asm-generic/ioctl.h, drm/drm.h) ---
+_IOC_NONE = 0
+_IOC_WRITE = 1
+_IOC_READ = 2
+_DRM_BASE = ord("d")
+
+DPMS_ON = 0
+DPMS_OFF = 3
+
+
+def _ioc(direction: int, ioc_type: int, nr: int, size: int) -> int:
+    return (direction << 30) | (size << 16) | (ioc_type << 8) | nr
+
+
+def _io(ioc_type: int, nr: int) -> int:
+    return _ioc(_IOC_NONE, ioc_type, nr, 0)
+
+
+def _iowr(ioc_type: int, nr: int, size: int) -> int:
+    return _ioc(_IOC_READ | _IOC_WRITE, ioc_type, nr, size)
+
+
+# struct drm_mode_connector_set_property { __u64 value; __u32 prop_id; __u32 connector_id; }
+_SETPROP_STRUCT = struct.Struct("<QII")
+DRM_IOCTL_SET_MASTER = _io(_DRM_BASE, 0x1E)
+DRM_IOCTL_DROP_MASTER = _io(_DRM_BASE, 0x1F)
+DRM_IOCTL_MODE_SETPROPERTY = _iowr(_DRM_BASE, 0xAB, _SETPROP_STRUCT.size)
+
+_WAKE_TTY_POLL_SEC = 1.0
+_OFF_TTY_POLL_SEC = 2.0
+_INPUT_RETRY_SEC = 2.0
+_INPUT_COOLDOWN_SEC = 1.0
+
+
+def log(msg: str) -> None:
+    print(f"drm-sleep: {msg}", flush=True)
+
+
+@dataclass(frozen=True)
+class Config:
+    card_path: str
+    connector_id: int
+    dpms_prop_id: int
+    input_devices: tuple[str, ...]
+    idle_timeout: float
+    ly_tty: str = "tty2"
+    ready_timeout: float = 10.0
+    wake_settle_sec: float = 0.5
+    busy_retry_sec: float = 2.0
+
+
+def _require_str(data: dict, key: str) -> str:
+    val = data.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise ValueError(f"'{key}' must be a non-empty string")
+    return val.strip()
+
+
+def _require_int(data: dict, key: str, *, min_value: int = 0) -> int:
+    val = data.get(key)
+    if isinstance(val, bool) or not isinstance(val, int) or val < min_value:
+        raise ValueError(f"'{key}' must be an integer >= {min_value}")
+    return val
+
+
+def _require_number(
+    data: dict,
+    key: str,
+    *,
+    min_value: float = 0.0,
+    allow_zero: bool = False,
+) -> float:
+    val = data.get(key)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"'{key}' must be a number")
+    fval = float(val)
+    if allow_zero and fval < min_value:
+        raise ValueError(f"'{key}' must be >= {min_value}")
+    if not allow_zero and fval <= min_value:
+        raise ValueError(f"'{key}' must be > {min_value}")
+    return fval
+
+
+def _optional_str(data: dict, key: str, default: str) -> str:
+    return default if key not in data else _require_str(data, key)
+
+
+def _optional_number(
+    data: dict,
+    key: str,
+    default: float,
+    *,
+    min_value: float = 0.0,
+    allow_zero: bool = False,
+) -> float:
+    if key not in data:
+        return default
+    return _require_number(data, key, min_value=min_value, allow_zero=allow_zero)
+
+
+def _require_str_list(data: dict, key: str) -> tuple[str, ...]:
+    val = data.get(key)
+    if not isinstance(val, list) or not val:
+        raise ValueError(f"'{key}' must be a non-empty list of strings")
+    items: list[str] = []
+    for i, entry in enumerate(val):
+        if not isinstance(entry, str) or not entry.strip():
+            raise ValueError(f"'{key}[{i}]' must be a non-empty string")
+        items.append(entry.strip())
+    # Deduplicate while preserving order
+    return tuple(dict.fromkeys(items))
+
+
+def load_config(path: Path) -> Config:
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+
+    return Config(
+        card_path=_require_str(raw, "card_path"),
+        connector_id=_require_int(raw, "connector_id", min_value=1),
+        dpms_prop_id=_require_int(raw, "dpms_prop_id", min_value=1),
+        input_devices=_require_str_list(raw, "input_devices"),
+        idle_timeout=_require_number(raw, "idle_timeout", min_value=0.0),
+        ly_tty=_optional_str(raw, "ly_tty", "tty2"),
+        ready_timeout=_optional_number(raw, "ready_timeout", 10.0, min_value=0.0),
+        wake_settle_sec=_optional_number(
+            raw, "wake_settle_sec", 0.5, min_value=0.0, allow_zero=True
+        ),
+        busy_retry_sec=_optional_number(raw, "busy_retry_sec", 2.0, min_value=0.0),
+    )
+
+
+def on_tty(expected_tty: str) -> bool:
+    try:
+        with open("/sys/class/tty/tty0/active", "r", encoding="utf-8") as f:
+            return f.read().strip() == expected_tty
+    except OSError:
+        return False
+
+
+def set_dpms(drm_fd: int, conn_id: int, prop_id: int, state: int) -> None:
+    buf = bytearray(_SETPROP_STRUCT.pack(state, prop_id, conn_id))
+    fcntl.ioctl(drm_fd, DRM_IOCTL_MODE_SETPROPERTY, buf, True)
+
+
+def acquire_drm_master(card_path: str) -> int:
+    fd = os.open(card_path, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        fcntl.ioctl(fd, DRM_IOCTL_SET_MASTER, 0)
+        return fd
+    except OSError:
+        os.close(fd)
+        raise
+
+
+def release_drm_master(drm_fd: int) -> None:
+    try:
+        fcntl.ioctl(drm_fd, DRM_IOCTL_DROP_MASTER, 0)
+    except OSError:
+        pass
+    try:
+        os.close(drm_fd)
+    except OSError:
+        pass
+
+
+@contextmanager
+def drm_session(drm_fd: int, conn_id: int, prop_id: int) -> Iterator[None]:
+    """Turn DPMS off while holding DRM master; always restore and release on exit."""
+    try:
+        set_dpms(drm_fd, conn_id, prop_id, DPMS_OFF)
+        yield
+    finally:
+        try:
+            set_dpms(drm_fd, conn_id, prop_id, DPMS_ON)
+        except OSError as exc:
+            log(f"failed to restore DPMS ON: {exc}")
+        release_drm_master(drm_fd)
+        log("display awake")
+
+
+class InputMonitor:
+    """Tracks evdev input devices with automatic reopen on hot-unplug/replug."""
+
+    def __init__(self, paths: tuple[str, ...]) -> None:
+        self._paths = paths
+        self._selector = selectors.DefaultSelector()
+        self._fds: dict[str, int] = {}
+        self._wake_r, self._wake_w = os.pipe()
+        os.set_blocking(self._wake_r, False)
+        os.set_blocking(self._wake_w, False)
+        self._selector.register(self._wake_r, selectors.EVENT_READ, data=None)
+        self._last_retry = 0.0
+        self.reopen_missing(force=True)
+
+    @property
+    def wake_write_fd(self) -> int:
+        return self._wake_w
+
+    def reopen_missing(self, *, force: bool = False) -> None:
+        if len(self._fds) == len(self._paths):
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_retry) < _INPUT_RETRY_SEC:
+            return
+        self._last_retry = now
+
+        for path in self._paths:
+            if path in self._fds:
+                continue
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                continue
+            self._fds[path] = fd
+            self._selector.register(fd, selectors.EVENT_READ, data=path)
+            log(f"watching input {path}")
+
+        if not self._fds and force:
+            log("no configured input devices available yet; will keep retrying")
+
+    def _drop_device(self, path: str) -> None:
+        fd = self._fds.pop(path, None)
+        if fd is None:
+            return
+        try:
+            self._selector.unregister(fd)
+        except (KeyError, ValueError):
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        log(f"input disconnected: {path}")
+
+    def _drain_fd(self, fd: int) -> bool:
+        """Drain all pending bytes. Returns False if device hit EOF or disconnected."""
+        while True:
+            try:
+                data = os.read(fd, 4096)
+                if not data:
+                    return False
+            except BlockingIOError:
+                return True
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    return True
+                if exc.errno in (errno.ENODEV, errno.EIO, errno.EBADF):
+                    return False
+                raise
+
+    def drain_all(self) -> None:
+        for path, fd in list(self._fds.items()):
+            if not self._drain_fd(fd):
+                self._drop_device(path)
+
+    def drain_signal_pipe(self) -> None:
+        self._drain_fd(self._wake_r)
+
+    def wait_signal_only(self, timeout: float) -> bool:
+        """Wait up to `timeout` seconds for a signal only, ignoring input events."""
+        readable, _, _ = select.select((self._wake_r,), (), (), max(0.0, timeout))
+        if readable:
+            self.drain_signal_pipe()
+            return True
+        return False
+
+    def wait(self, timeout: float) -> tuple[bool, bool]:
+        """
+        Wait up to `timeout` seconds for input activity or a signal.
+        Returns (had_input, had_signal).
+        """
+        events = self._selector.select(timeout=max(0.0, timeout))
+        had_input = False
+        had_signal = False
+        for key, _ in events:
+            path = key.data
+            if path is None:
+                self.drain_signal_pipe()
+                had_signal = True
+            else:
+                had_input = True
+                if not self._drain_fd(key.fd):
+                    self._drop_device(path)
+        return had_input, had_signal
+
+    def close(self) -> None:
+        for path in list(self._fds):
+            self._drop_device(path)
+        for fd in (self._wake_r, self._wake_w):
+            try:
+                self._selector.unregister(fd)
+            except (KeyError, ValueError):
+                pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._selector.close()
+
+
+class DrmSleepDaemon:
+    def __init__(self, config: Config) -> None:
+        self.cfg = config
+        self.running = True
+        self.sleep_requested = False
+        self.inputs = InputMonitor(config.input_devices)
+
+    def _handle_stop(self, _signum: int, _frame) -> None:
+        self.running = False
+
+    def _handle_sleep_now(self, _signum: int, _frame) -> None:
+        self.sleep_requested = True
+
+    def _interruptible_sleep(self, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while self.running:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            self.inputs.wait(remaining)
+
+    def _wait_for_idle(self) -> bool:
+        """Wait for idle_timeout of inactivity on Ly's TTY, or return early on SIGUSR1."""
+        deadline = time.monotonic() + self.cfg.idle_timeout
+        off_tty = False
+        while self.running:
+            if self.sleep_requested:
+                return True
+
+            self.inputs.reopen_missing()
+
+            if off_tty:
+                if not on_tty(self.cfg.ly_tty):
+                    self.inputs.wait(_OFF_TTY_POLL_SEC)
+                    continue
+                off_tty = False
+                deadline = time.monotonic() + self.cfg.idle_timeout
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if on_tty(self.cfg.ly_tty):
+                    return True
+                off_tty = True
+                continue
+
+            had_input, _ = self.inputs.wait(remaining)
+            if had_input:
+                cooldown = min(_INPUT_COOLDOWN_SEC, self.cfg.idle_timeout)
+                self.inputs.wait_signal_only(cooldown)
+                self.inputs.drain_all()
+                deadline = time.monotonic() + self.cfg.idle_timeout
+
+        return False
+
+    def _wait_for_drm_ready(self) -> int | None:
+        """Wait until Ly's TTY is active and Sway has released DRM master."""
+        deadline = time.monotonic() + self.cfg.ready_timeout
+        while self.running and time.monotonic() < deadline:
+            if on_tty(self.cfg.ly_tty):
+                try:
+                    return acquire_drm_master(self.cfg.card_path)
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EPERM, errno.EBUSY):
+                        log(f"error opening DRM device {self.cfg.card_path}: {exc}")
+                        return None
+            self._interruptible_sleep(0.1)
+        return None
+
+    def _wait_for_wake(self) -> None:
+        """Block until input fires, stop signal arrives, or we leave Ly's TTY."""
+        while self.running:
+            if not on_tty(self.cfg.ly_tty):
+                return
+            self.inputs.reopen_missing()
+            had_input, _ = self.inputs.wait(_WAKE_TTY_POLL_SEC)
+            if had_input:
+                return
+
+    def _sleep_cycle(self, drm_fd: int) -> None:
+        with drm_session(drm_fd, self.cfg.connector_id, self.cfg.dpms_prop_id):
+            # Ignore key-release bounce (e.g. from a Sway exit hotkey) right after DPMS off
+            if self.cfg.wake_settle_sec > 0:
+                self._interruptible_sleep(self.cfg.wake_settle_sec)
+            self.inputs.drain_all()
+            log("display asleep")
+            self._wait_for_wake()
+
+    def run(self) -> int:
+        signal.signal(signal.SIGTERM, self._handle_stop)
+        signal.signal(signal.SIGINT, self._handle_stop)
+        signal.signal(signal.SIGUSR1, self._handle_sleep_now)
+        signal.set_wakeup_fd(self.inputs.wake_write_fd, warn_on_full_buffer=False)
+
+        log(
+            f"started (card={self.cfg.card_path}, conn={self.cfg.connector_id}, "
+            f"prop={self.cfg.dpms_prop_id}, tty={self.cfg.ly_tty}, "
+            f"idle={self.cfg.idle_timeout}s, inputs={len(self.cfg.input_devices)})"
+        )
+
+        try:
+            while self.running:
+                if not self._wait_for_idle():
+                    break
+
+                if self.sleep_requested:
+                    self.sleep_requested = False
+                    log("SIGUSR1 received; waiting for DRM master")
+                    drm_fd = self._wait_for_drm_ready()
+                    if drm_fd is None:
+                        log("could not acquire DRM master after SIGUSR1")
+                        continue
+                else:
+                    try:
+                        drm_fd = acquire_drm_master(self.cfg.card_path)
+                    except OSError as exc:
+                        if exc.errno not in (errno.EACCES, errno.EPERM, errno.EBUSY):
+                            log(f"failed to acquire DRM master on {self.cfg.card_path}: {exc}")
+                        self._interruptible_sleep(self.cfg.busy_retry_sec)
+                        continue
+
+                try:
+                    self._sleep_cycle(drm_fd)
+                except OSError as exc:
+                    log(f"DRM error during sleep cycle: {exc}")
+                    self._interruptible_sleep(self.cfg.busy_retry_sec)
+                finally:
+                    # Drop any SIGUSR1 that arrived while already asleep
+                    self.sleep_requested = False
+        finally:
+            signal.set_wakeup_fd(-1)
+            self.inputs.close()
+            log("stopped")
+
+        return 0
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Idle DPMS sleep/wake daemon for Ly using Linux DRM ioctls."
+    )
+    parser.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_PATH,
+        help=f"Path to TOML config file (default: {DEFAULT_CONFIG_PATH})",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        config = load_config(args.config)
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+        print(f"drm-sleep: invalid config ({args.config}): {exc}", file=sys.stderr)
+        return 2
+
+    return DrmSleepDaemon(config).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

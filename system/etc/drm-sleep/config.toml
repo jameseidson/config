@@ -1,0 +1,31 @@
+# DRM card device path (list available cards with: ls /dev/dri/card*)
+card_path = "/dev/dri/card0"
+
+# To find connector_id and dpms_prop_id, run from a TTY with no compositor running:
+#   proptest -D /dev/dri/card0
+# Look for the active connector (e.g. "Connector 50 (HDMI-A-1)", which will
+# have a non-empty EDID blob) and the "DPMS:" property ID underneath it (e.g. "2 DPMS:").
+connector_id = 50
+dpms_prop_id = 2
+
+# Seconds of inactivity before sleeping
+idle_timeout = 300
+
+# Input devices to monitor for wake/activity (use /dev/input/by-id/... paths)
+input_devices = [
+  "/dev/input/by-id/usb-Kingston_HyperX_Alloy_FPS_Pro_Mechanical_Gaming_Keyboard-if02-event-kbd",
+]
+
+# --- Optional settings (shown with defaults) ---
+
+# TTY where Ly runs (check with: systemctl status 'ly@*')
+ly_tty = "tty2"
+
+# Max seconds to wait for Sway to release DRM after SIGUSR1
+ready_timeout = 10.0
+
+# Ignore key-release bounce right after turning DPMS off
+wake_settle_sec = 0.5
+
+# Poll interval when another session holds DRM master
+busy_retry_sec = 2.0

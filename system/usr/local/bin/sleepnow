@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+sudo /usr/bin/systemctl kill -s USR1 drm-sleep.service
+exec swaymsg exit
+

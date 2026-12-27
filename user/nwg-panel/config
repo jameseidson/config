@@ -4,7 +4,7 @@
     "output": "",
     "layer": "bottom",
     "position": "top",
-    "controls": "right",
+    "controls": "off",
     "width": 100,
     "height": 25,
     "homogeneous": true,
@@ -25,7 +25,8 @@
     ],
     "modules-right": [
       "playerctl",
-      "sway-mode"
+      "sway-mode",
+      "button-sleepnow"
     ],
     "controls-settings": {
       "components": [
@@ -286,6 +287,15 @@
       "on-scroll-down": "",
       "root-css-name": "",
       "icon-placement": "left"
+    },
+    "button-sleepnow": {
+      "command": "swaynag -t warning -m 'Log out and put the monitor to sleep?' -B 'Yes, log out and sleep' '/usr/local/bin/sleepnow'",
+      "icon": "system-shutdown",
+      "label": "",
+      "label-position": "right",
+      "tooltip": "Quit sway and put the display to sleep",
+      "css-name": "",
+      "icon-size": 16
     }
   },
   {

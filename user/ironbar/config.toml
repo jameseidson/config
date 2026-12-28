@@ -259,10 +259,55 @@ class = "power"
 [[end.bar]]
 type = "button"
 class = "bar-btn power-btn"
-on_click = "!swaynag -t warning -m 'Log out and put the monitor to sleep?' -B 'Yes, log out and sleep' '/usr/local/bin/sleepnow'"
+on_click = "popup:toggle"
 
   [[end.bar.widgets]]
   type = "image"
   class = "power-icon"
   src = "icon:system-shutdown"
   size = 14
+
+[[end.popup]]
+type = "box"
+orientation = "vertical"
+class = "power-menu"
+
+  [[end.popup.widgets]]
+  type = "button"
+  class = "power-menu-item"
+  on_click = "!sh -c 'ironbar bar main hide-popup; /usr/local/bin/sleepnow'"
+
+    [[end.popup.widgets.widgets]]
+    type = "box"
+    orientation = "horizontal"
+    class = "power-menu-row"
+
+      [[end.popup.widgets.widgets.widgets]]
+      type = "label"
+      class = "power-menu-icon power-menu-glyph"
+      label = "󰒲"
+
+      [[end.popup.widgets.widgets.widgets]]
+      type = "label"
+      class = "power-menu-label"
+      label = "Sleep"
+
+  [[end.popup.widgets]]
+  type = "button"
+  class = "power-menu-item"
+  on_click = "!sh -c 'ironbar bar main hide-popup; /usr/local/bin/logoutnow'"
+
+    [[end.popup.widgets.widgets]]
+    type = "box"
+    orientation = "horizontal"
+    class = "power-menu-row"
+
+      [[end.popup.widgets.widgets.widgets]]
+      type = "label"
+      class = "power-menu-icon power-menu-glyph"
+      label = "󰍃"
+
+      [[end.popup.widgets.widgets.widgets]]
+      type = "label"
+      class = "power-menu-label"
+      label = "Log out"

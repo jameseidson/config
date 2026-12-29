@@ -1,0 +1,6 @@
+bind-addr: 0.0.0.0:8080
+auth: password
+hashed-password: ${CODE_SERVER_HASHED_PASSWORD}
+cert: false
+proxy-domain: code.jameseidson.com
+cookie-max-age-seconds: 2592000
